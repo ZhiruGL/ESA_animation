@@ -492,18 +492,29 @@ async function removalSequence(res, keyName, slowN = 5) {
     }
   }
 }
-async function showStop(res, keyName) {
-  if (res.stop === null) { await wait(600); return; }
+function stopLabel(res, keyName) {
   const i = res.stop, val = keyName === "R" ? R[i] : L[i];
+  const [cx, cy] = CEN[i], right = cx < 7;
+  return textOv("stop: " + keyName + " = " + f2(val), sx(cx) + (right ? 1 : -1) * (Math.min(R[i], 1.2) * SC + 14), sy(cy) - 4,
+    { bold: true, color: COL.removed, align: right ? "left" : "right" });
+}
+async function showStop(res, keyName, hold = false) {
+  if (res.stop === null) { await wait(600); return; }
+  const i = res.stop;
   const ovs = [outlineOv(i, "#222", 2.6), keyName === "R" ? circleOv(i, "#222") : edgeOv(LE[i].a, LE[i].b, "#111", 3.6)];
   await fadeIn(ovs, 300);
   const ring = ringOv(res.blocker, COL.removed, 11);
   await tween(1200, t => ring.a = 0.5 + 0.5 * Math.sin(t * Math.PI * 5));
   ring.a = 1;
-  const [cx, cy] = CEN[i], right = cx < 7;
-  await fadeIn(textOv("stop: " + keyName + " = " + f2(val), sx(cx) + (right ? 1 : -1) * (Math.min(R[i], 1.2) * SC + 14), sy(cy) - 4,
-    { bold: true, color: COL.removed, align: right ? "left" : "right" }), 300);
-  await wait(1300);
+  await fadeIn(stopLabel(res, keyName), 300);
+  if (!hold) await wait(1300);
+}
+// static version of the stop frame (used when skipping to the end of step 3)
+function stopFrame(res, keyName) {
+  if (res.stop === null) return;
+  const i = res.stop;
+  [outlineOv(i, "#222", 2.6), keyName === "R" ? circleOv(i, "#222") : edgeOv(LE[i].a, LE[i].b, "#111", 3.6),
+   ringOv(res.blocker, COL.removed, 11), stopLabel(res, keyName)].forEach(o => o.a = 1);
 }
 
 // ---- Step 3: circumradius filtering
@@ -514,8 +525,7 @@ async function step3() {
   state.tri.fill(COL.kept); state.strokeA = 1;
   await wait(600);
   await removalSequence(S3, "R");
-  await showStop(S3, "R");
-  await clearOverlays(400);
+  await showStop(S3, "R", true);   // end here: keep the non-removable triangle circled
 }
 
 // ---- Step 4: edge-length filtering (no white triangle edges)
@@ -615,6 +625,7 @@ function show(k, atEnd = false) {
   state = atEnd ? applyEnd(k) : startState(k);
   state.step = k;
   if (atEnd && k === 6) finishStep6Overlays();
+  if (atEnd && k === 3) stopFrame(S3, "R");
   phase = atEnd ? PHASES[k].length : 0;
   setTabs(); setBtn(); draw();
 }
