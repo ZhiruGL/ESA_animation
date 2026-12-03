@@ -7,9 +7,9 @@
 <style>
   :root{--ink:#1f2328;--muted:#6b7280;--line:#e5e7eb;--accent:#c2410c;--pre:#9aa1a9}
   body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--ink);background:#fff}
-  .wrap{max-width:960px;margin:0 auto;padding:28px 20px}
-  canvas{width:100%;height:460px;display:block}
-  .row{display:flex;align-items:center;gap:28px;margin-top:16px;flex-wrap:wrap}
+  .wrap{max-width:960px;margin:0 auto;padding:16px 20px}
+  canvas{width:100%;height:340px;display:block}
+  .row{display:flex;align-items:center;gap:28px;margin-top:10px;flex-wrap:wrap}
   button{font:inherit;font-size:16px;padding:9px 22px;border:0;border-radius:8px;background:var(--ink);color:#fff;cursor:pointer;min-width:200px}
   .stat{opacity:0;transition:opacity .5s}
   .stat.show{opacity:1}
@@ -37,7 +37,7 @@
   const MAXN = 1000;
   const XMIN = 15, XMAX = 85;
   const PAD = { l: 30, r: 20, t: 20, b: 36 };
-  const ROWS = 60;                     // intervals visible in the stack
+  const ROWS = 45;                     // intervals visible in the stack
 
   // ---- state ----
   let stage = 0;                       // 0 idle, 1 one sample, 2 repeating, 3 true mean shown
@@ -69,8 +69,8 @@
     W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0);
   }
   const sx = x => PAD.l + (Math.max(XMIN, Math.min(XMAX, x)) - XMIN) / (XMAX - XMIN) * (W - PAD.l - PAD.r);
-  const stripY = () => PAD.t + 70;
-  const stackTop = () => stripY() + 40;
+  const stripY = () => PAD.t + 56;
+  const stackTop = () => stripY() + 34;
   const rowH = () => (H - PAD.b - 10 - stackTop()) / ROWS;
   const C = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
