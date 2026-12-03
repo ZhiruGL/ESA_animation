@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Confidence interval</title>
+<style>
+  :root{--ink:#1f2328;--muted:#6b7280;--line:#e5e7eb;--accent:#c2410c;--pre:#9aa1a9}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--ink);background:#fff}
+  .wrap{max-width:960px;margin:0 auto;padding:28px 20px}
+  canvas{width:100%;height:460px;display:block}
+  .row{display:flex;align-items:center;gap:28px;margin-top:16px;flex-wrap:wrap}
+  button{font:inherit;font-size:16px;padding:9px 22px;border:0;border-radius:8px;background:var(--ink);color:#fff;cursor:pointer;min-width:200px}
+  .stat{opacity:0;transition:opacity .5s}
+  .stat.show{opacity:1}
+  .stat .v{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
+  .stat .l{font-size:12px;color:var(--muted)}
+  .stat.hl .v{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="cv"></canvas>
+  <div class="row">
+    <button id="btn">Play</button>
+    <div class="stat" id="stN"><div class="v" id="vN">0</div><div class="l">samples / intervals</div></div>
+    <div class="stat" id="stH"><div class="v" id="vH">0</div><div class="l">contain the true mean</div></div>
+    <div class="stat hl" id="stC"><div class="v" id="vC">–</div><div class="l">coverage</div></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ---- settings ----
+  const MU = 50, SIGMA = 10, n = 20;
+  const TCRIT = 2.093;                 // t(0.975, df = 19) -> 95% CI
+  const MAXN = 1000;
+  const XMIN = 35, XMAX = 65;
+  const PAD = { l: 30, r: 20, t: 20, b: 36 };
+  const ROWS = 60;                     // intervals visible in the stack
+
+  // ---- state ----
+  let stage = 0;                       // 0 idle, 1 one sample, 2 repeating, 3 true mean shown
+  let intervals = [], N = 0, hits = 0, cur = null, lastPts = [], muT = 0;
+
+  const labels = ['Play', 'Repeat', 'Show true mean', 'Reset'];
+
+  // ---- math ----
+  const randn = () => { let u = 0; while (!u) u = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random()); };
+  function sample() {
+    const xs = Array.from({ length: n }, () => MU + SIGMA * randn());
+    const m = xs.reduce((a, b) => a + b, 0) / n;
+    const s = Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1));
+    const h = TCRIT * s / Math.sqrt(n);
+    return { xs, m, lo: m - h, hi: m + h };
+  }
+  function commit(sm) {
+    const hit = sm.lo <= MU && MU <= sm.hi;
+    intervals.unshift({ lo: sm.lo, hi: sm.hi, m: sm.m, hit });
+    if (intervals.length > ROWS) intervals.pop();
+    N++; if (hit) hits++;
+  }
+
+  // ---- canvas ----
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  let W, H;
+  function resize() {
+    const d = devicePixelRatio || 1, r = cv.getBoundingClientRect();
+    W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0);
+  }
+  const sx = x => PAD.l + (Math.max(XMIN, Math.min(XMAX, x)) - XMIN) / (XMAX - XMIN) * (W - PAD.l - PAD.r);
+  const stripY = () => PAD.t + 70;
+  const stackTop = () => stripY() + 40;
+  const rowH = () => (H - PAD.b - 10 - stackTop()) / ROWS;
+  const C = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+  function seg(lo, hi, m, y, col, w) {
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = w;
+    ctx.beginPath(); ctx.moveTo(sx(lo), y); ctx.lineTo(sx(hi), y); ctx.stroke();
+    ctx.beginPath(); ctx.arc(sx(m), y, w + 0.8, 0, 7); ctx.fill();
+  }
+
+  function draw() {
+    const ink = C('--ink'), muted = C('--muted'), acc = C('--accent'), pre = C('--pre'), line = C('--line');
+    ctx.clearRect(0, 0, W, H);
+    const revealed = stage === 3 && muT >= 1;
+
+    // sample strip
+    ctx.fillStyle = muted; ctx.font = '12px system-ui,sans-serif'; ctx.textAlign = 'left';
+    if (stage >= 1) ctx.fillText(`one sample (n = ${n})`, PAD.l, stripY() - 30);
+    ctx.strokeStyle = line; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(PAD.l, stripY() + 6); ctx.lineTo(W - PAD.r, stripY() + 6); ctx.stroke();
+    const pts = cur ? cur.pts : lastPts;
+    ctx.fillStyle = ink;
+    for (const p of pts) { if (p.y == null) continue; ctx.globalAlpha = .55; ctx.beginPath(); ctx.arc(sx(p.x), p.y, 3.5, 0, 7); ctx.fill(); }
+    ctx.globalAlpha = 1;
+
+    // current interval growing / sliding
+    if (cur && (cur.phase === 'grow' || cur.phase === 'slide')) {
+      const g = cur.phase === 'grow' ? cur.t : 1;
+      const y = cur.phase === 'grow' ? stripY() + 22 : cur.y;
+      seg(cur.m - (cur.m - cur.lo) * g, cur.m + (cur.hi - cur.m) * g, cur.m, y, ink, 2.5);
+      if (cur.phase === 'grow' && N === 0) {
+        ctx.fillStyle = ink; ctx.font = '12px system-ui,sans-serif'; ctx.textAlign = 'left';
+        ctx.fillText('sample mean ± 95% CI', sx(cur.hi) + 8, y + 4);
+      }
+    }
+
+    // stack of past intervals
+    const rh = rowH(), w = Math.max(1, Math.min(2.2, rh * 0.45));
+    intervals.forEach((iv, i) => {
+      const y = stackTop() + (i + 0.5) * rh;
+      seg(iv.lo, iv.hi, iv.m, y, revealed ? (iv.hit ? ink : acc) : pre, w);
+    });
+
+    // axis
+    const ay = H - PAD.b;
+    ctx.strokeStyle = line; ctx.beginPath(); ctx.moveTo(PAD.l, ay + .5); ctx.lineTo(W - PAD.r, ay + .5); ctx.stroke();
+    ctx.fillStyle = muted; ctx.textAlign = 'center'; ctx.font = '12px system-ui,sans-serif';
+    for (let k = XMIN; k <= XMAX; k += 5) ctx.fillText(k, sx(k), ay + 16);
+
+    // true mean line drops in
+    if (stage === 3) {
+      const yEnd = PAD.t + 4 + (ay - PAD.t - 4) * muT;
+      ctx.strokeStyle = acc; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(sx(MU), PAD.t + 4); ctx.lineTo(sx(MU), yEnd); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = acc; ctx.font = '600 13px system-ui,sans-serif'; ctx.textAlign = 'left';
+      ctx.fillText(`true mean μ = ${MU}`, sx(MU) + 7, PAD.t + 10);
+    }
+  }
+
+  // ---- animation of one sample ----
+  function startSample(fast) {
+    const sm = sample();
+    cur = Object.assign(sm, {
+      phase: 'drop', t: 0,
+      pts: sm.xs.map((x, i) => ({ x, y: null, v: 0, delay: i * (fast ? 1 : 3) }))
+    });
+  }
+  function stepSample() {
+    if (cur.phase === 'drop') {
+      let done = true;
+      for (const p of cur.pts) {
+        if (p.delay > 0) { p.delay--; done = false; continue; }
+        if (p.y == null) p.y = PAD.t;
+        if (p.y < stripY()) { p.v += 0.6; p.y = Math.min(stripY(), p.y + p.v); done = false; }
+      }
+      if (done) { cur.phase = 'grow'; cur.t = 0; }
+    } else if (cur.phase === 'grow') {
+      cur.t = Math.min(1, cur.t + (N === 0 ? 0.03 : 0.08));
+      if (cur.t >= 1) { cur.phase = 'slide'; cur.y = stripY() + 22; }
+    } else if (cur.phase === 'slide') {
+      cur.y += N === 0 ? 3 : 8;
+      if (cur.y >= stackTop() + rowH() / 2) { lastPts = cur.pts; commit(cur); cur = null; }
+    }
+  }
+
+  // ---- loop ----
+  let frame = 0;
+  function tick() {
+    frame++;
+    if (cur) stepSample();
+    else if (stage >= 2 && N < MAXN) {
+      if (N < 10) startSample(N > 2);
+      else {
+        const rate = Math.min(1 + Math.floor((N - 10) / 25), 6);
+        for (let k = 0; k < rate && N < MAXN; k++) {
+          const sm = sample(); commit(sm);
+          lastPts = sm.xs.map(x => ({ x, y: stripY() }));
+        }
+      }
+    }
+    if (stage === 3 && muT < 1) { muT = Math.min(1, muT + 0.03); if (muT >= 1) showStats(); }
+    draw(); updateStats();
+    requestAnimationFrame(tick);
+  }
+
+  // ---- ui ----
+  const $ = id => document.getElementById(id);
+  function updateStats() {
+    $('vN').textContent = N.toLocaleString();
+    $('vH').textContent = hits.toLocaleString();
+    $('vC').textContent = N ? (100 * hits / N).toFixed(1) + '%' : '–';
+  }
+  function showStats() { ['stH', 'stC'].forEach(id => $(id).classList.add('show')); }
+  function setStage(s) {
+    stage = s;
+    $('btn').textContent = labels[s];
+    $('stN').classList.toggle('show', s >= 1);
+    if (s < 3) ['stH', 'stC'].forEach(id => $(id).classList.remove('show'));
+  }
+  function reset() { intervals = []; N = 0; hits = 0; cur = null; lastPts = []; muT = 0; setStage(0); }
+
+  $('btn').onclick = () => {
+    if (stage === 0) { setStage(1); startSample(false); }
+    else if (stage === 1) setStage(2);
+    else if (stage === 2) setStage(3);
+    else reset();
+  };
+
+  addEventListener('resize', resize);
+  resize(); setStage(0); tick();
+})();
+</script>
+</body>
+</html>
