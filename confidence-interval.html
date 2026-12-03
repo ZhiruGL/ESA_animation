@@ -170,6 +170,7 @@
       const first = N === 0, rate = first ? 0.012 : 0.07, hold = first ? 0.6 : 0.15;
       cur.t = Math.min(1 + hold, cur.t + rate);
       if (cur.t >= 1 + hold) {
+        if (cur.phase === 'shrink' && stage === 1) return;   // hold the first CI until the next click
         cur.phase = { mean: 'sd', sd: 'shrink', shrink: 'slide' }[cur.phase]; cur.t = 0;
         if (cur.phase === 'slide') cur.y = stripY() + 22;
       }
