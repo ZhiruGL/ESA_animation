@@ -36,7 +36,7 @@
   const TCRIT = 2.093;                 // t(0.975, df = 19) -> 95% CI
   const MAXN = 1000;
   const XMIN = 15, XMAX = 85;
-  const PAD = { l: 30, r: 20, t: 20, b: 36 };
+  const PAD = { l: 30, r: 20, t: 20, b: 40 };
   const ROWS = 45;                     // intervals visible in the stack
 
   // ---- state ----
@@ -86,8 +86,8 @@
     const revealed = stage === 3 && muT >= 1;
 
     // sample strip
-    ctx.fillStyle = muted; ctx.font = '12px system-ui,sans-serif'; ctx.textAlign = 'left';
-    if (stage >= 1) ctx.fillText(`one sample (n = ${n})`, PAD.l, stripY() - 30);
+    ctx.fillStyle = muted; ctx.font = '16px system-ui,sans-serif'; ctx.textAlign = 'left';
+    if (stage >= 1) ctx.fillText(`one sample (n = ${n})`, PAD.l, stripY() - 34);
     ctx.strokeStyle = line; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(PAD.l, stripY() + 6); ctx.lineTo(W - PAD.r, stripY() + 6); ctx.stroke();
     const pts = cur ? cur.pts : lastPts;
@@ -98,7 +98,7 @@
     // current sample: mean -> ±s bracket -> shrinks to ±t·s/√n (the CI)
     if (cur && cur.phase !== 'drop') {
       const tt = Math.min(cur.t, 1), first = N === 0, by = cur.phase === 'slide' ? cur.y : stripY() + 22;
-      ctx.font = '12px system-ui,sans-serif'; ctx.textAlign = 'left';
+      ctx.font = '17px system-ui,sans-serif'; ctx.textAlign = 'left';
       // sample mean tick through the dots
       ctx.strokeStyle = ink; ctx.lineWidth = 2;
       if (cur.phase !== 'slide') { ctx.beginPath(); ctx.moveTo(sx(cur.m), stripY() - 14); ctx.lineTo(sx(cur.m), stripY() + 14); ctx.stroke(); }
@@ -115,7 +115,13 @@
         if (cur.phase !== 'slide') {  // end caps
           ctx.beginPath(); for (const x of [cur.m - half, cur.m + half]) { ctx.moveTo(sx(x), by - 6); ctx.lineTo(sx(x), by + 6); } ctx.stroke();
         }
-        if (first && label) { ctx.fillStyle = ink; ctx.fillText(label, Math.min(sx(cur.m + half) + 10, W - 330), by + 4); }
+        if (first && label) {
+          ctx.fillStyle = ink;
+          const right = sx(cur.m + half) + 10, wTxt = ctx.measureText(label).width;
+          if (right + wTxt <= W - PAD.r) { ctx.textAlign = 'left'; ctx.fillText(label, right, by + 6); }
+          else { ctx.textAlign = 'right'; ctx.fillText(label, sx(cur.m - half) - 10, by + 6); }
+          ctx.textAlign = 'left';
+        }
       }
     } else if (!cur && lastPts.length && intervals.length && stage >= 2) {
       // fast mode: show the latest sample's own interval under its dots
@@ -135,16 +141,16 @@
     // axis
     const ay = H - PAD.b;
     ctx.strokeStyle = line; ctx.beginPath(); ctx.moveTo(PAD.l, ay + .5); ctx.lineTo(W - PAD.r, ay + .5); ctx.stroke();
-    ctx.fillStyle = muted; ctx.textAlign = 'center'; ctx.font = '12px system-ui,sans-serif';
-    for (let k = 20; k <= 80; k += 10) ctx.fillText(k, sx(k), ay + 16);
+    ctx.fillStyle = muted; ctx.textAlign = 'center'; ctx.font = '15px system-ui,sans-serif';
+    for (let k = 20; k <= 80; k += 10) ctx.fillText(k, sx(k), ay + 20);
 
     // true mean line drops in
     if (stage === 3) {
       const yEnd = PAD.t + 4 + (ay - PAD.t - 4) * muT;
       ctx.strokeStyle = acc; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
       ctx.beginPath(); ctx.moveTo(sx(MU), PAD.t + 4); ctx.lineTo(sx(MU), yEnd); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = acc; ctx.font = '600 13px system-ui,sans-serif'; ctx.textAlign = 'left';
-      ctx.fillText(`true mean μ = ${MU}`, sx(MU) + 7, PAD.t + 10);
+      ctx.fillStyle = acc; ctx.font = '600 17px system-ui,sans-serif'; ctx.textAlign = 'left';
+      ctx.fillText(`true mean μ = ${MU}`, sx(MU) + 7, PAD.t + 12);
     }
   }
 
