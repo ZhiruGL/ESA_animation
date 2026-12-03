@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<!-- Permutation (label-shuffling) sketch from Chuliang Song's EEB C177/C234 course notes:
+     https://clsong.github.io/EEB_C234/Project.html (sketch-kit.js, project-animation.js, project-animation-data.R). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shuffle the labels</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap">
+<style>
+/* Hand-drawn sketches in the notes (sketch-kit.js page mode): the slides' scenes, stepped with buttons,
+   or drawn complete with no buttons when the page loads sketch-kit.js with data-page="static". */
+.sketch-page { margin: 1.25rem 0; padding: .75rem .9rem .8rem; background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; box-shadow: 0 2px 12px rgba(0, 0, 0, .05); }
+.sketch-page svg { display: block; width: 100%; height: auto; }
+.sketch-page.sketch-multi { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--sketch-min, 260px)), 1fr)); }
+.sketch-page .sketch-caption { margin: .6rem 0; min-height: 2.8em; text-align: center; font-weight: 600; }
+.sketch-page .sketch-controls { display: flex; gap: .5rem; justify-content: center; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.sketch-page button { background: white; color: #243447; border: 1px solid #a8b5bf; border-radius: 4px; padding: .35em .65em; font: inherit; cursor: pointer; }
+.sketch-page button:hover:not(:disabled), .sketch-page button:focus-visible { border-color: #007f7f; outline: 2px solid #007f7f; outline-offset: 2px; }
+.sketch-page button:disabled { opacity: .4; cursor: default; }
+.sketch-page .sketch-progress { color: #56616d; }
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:#1f2937}.wrap{max-width:900px;margin:0 auto;padding:20px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="inference-animation" data-animation="projectworlds"></div>
+</div>
+<script>
+/* Hand-drawn, time-driven SVG sketches for Revealjs slides.
+ * Ported from the EEB 15 (Physics for Biologists) SketchPlayer and sketchKit, so both courses share one look:
+ * ink lines that draw themselves, a gentle "line boil" while a chapter plays, one accent colour,
+ * hand-lettered labels, and one chapter per click with no captions, controls, or clock.
+ *
+ * A scene is { label, view: [w, h], chapters: [{ start, alt }], duration, render(t, boil) → SVG string }.
+ * Every scene is a pure function of time t (seconds), so playing, holding, and jumping all come free.
+ * Step 0 plays as the slide appears; each click plays the next chapter and holds its last frame;
+ * stepping back, or arriving mid-way, shows the chapter's last frame without animating.
+ * prefers-reduced-motion jumps straight to each chapter's last frame.
+ * On a page, load this script with data-page="static" to draw each sketch complete (its last frame), with no buttons.
+ */
+(() => {
+  'use strict';
+  const STATIC_PAGE = document.currentScript?.dataset.page === 'static';
+  const INK = '#1f2937', SMOKE = '#9ca3af', PALE = '#e5e7eb';
+  const A = { blue: '#2876DD', red: '#DC2626', green: '#16A34A', orange: '#F97316', gold: '#C4A35A' };
+  const HAND = "'Patrick Hand', 'Comic Sans MS', cursive";
+  const MONO = "'Source Code Pro', SFMono-Regular, Menlo, Consolas, monospace";
+
+  const clamp01 = x => Math.min(1, Math.max(0, x));
+  const lerp = (a, b, x) => a + (b - a) * x;
+  const ease = x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const ramp = (t, a, b) => ease(clamp01((t - a) / (b - a)));
+  const lin = (t, a, b) => clamp01((t - a) / (b - a));
+  const fade = (t, a, b, c, d) => (c === undefined ? ramp(t, a, b) : Math.min(ramp(t, a, b), 1 - ramp(t, c, d)));
+  const f1 = v => (Number.isFinite(v) ? Math.round(v * 10) / 10 : 0);
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  // Deterministic noise in [-1, 1], and the line boil: nudge every number of a path (M/L/C/Q/Z only).
+  const noise = (seed, i) => { const x = Math.sin(seed * 127.1 + i * 311.7) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; };
+  function jitter(d, seed, amp = 1.1) { let i = 0; return d.replace(/-?\d*\.?\d+/g, n => (parseFloat(n) + amp * noise(seed, i++)).toFixed(1)); }
+
+  // A hand-drawn circle: a little lumpy, and the pen overshoots where it started.
+  function circlePath(cx, cy, r, seed = 0, over = 0.25) {
+    const n = r < 7 ? 14 : r < 16 ? 24 : r < 40 ? 40 : 56, st = -2.3 + (seed % 3) * 0.4;
+    let s = '';
+    for (let i = 0; i <= n; i++) {
+      const a = st + (i / n) * (Math.PI * 2 + over);
+      const rr = r * (1 + 0.014 * Math.sin(3 * a + seed * 5) + 0.009 * Math.sin(5 * a + seed * 11));
+      s += (i ? ' L ' : 'M ') + (cx + rr * Math.cos(a)).toFixed(1) + ' ' + (cy + rr * Math.sin(a)).toFixed(1);
+    }
+    return s;
+  }
+  function ellipsePath(cx, cy, rx, ry, seed = 0) {
+    let s = '';
+    for (let i = 0; i <= 40; i++) {
+      const a = -2.8 + (i / 40) * (Math.PI * 2 + 0.2), w = 1 + 0.015 * Math.sin(4 * a + seed * 3);
+      s += (i ? ' L ' : 'M ') + (cx + rx * w * Math.cos(a)).toFixed(1) + ' ' + (cy + ry * w * Math.sin(a)).toFixed(1);
+    }
+    return s;
+  }
+
+  // ---- SVG builders: each returns a string (empty when invisible) ----
+  function stroke(d, { p = 1, w = 3, color = INK, fill = 'none', op = 1, fop, dash } = {}) {
+    if (p <= 0 || op <= 0.002) return '';
+    let s = `<path d="${d}" fill="${fill}" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"`;
+    if (dash) s += ` stroke-dasharray="${dash}"`;
+    else if (p < 1) s += ` pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="${(1 - p).toFixed(3)}"`;
+    if (op < 1) s += ` opacity="${op.toFixed(3)}"`;
+    if (fop !== undefined) s += ` fill-opacity="${fop}"`;
+    return s + '/>';
+  }
+  const K = {
+    INK, SMOKE, PALE, A, HAND, MONO, clamp01, lerp, ease, ramp, lin, fade, f1, esc, jitter, circlePath, ellipsePath, stroke,
+    // Ink path with line boil; o.seed varies the wobble between shapes, o.amp sets its size.
+    ink: (d, boil, o = {}) => stroke(jitter(d, boil * 13 + (o.seed || 0), o.amp ?? 1), o),
+    dot: (cx, cy, r, boil, o = {}) => stroke(jitter(circlePath(cx, cy, r, o.seed || 0), boil * 13 + (o.seed || 0), o.amp ?? Math.min(1, 0.05 * r + 0.15)), { w: Math.min(2.6, 1.3 + r * 0.06), ...o }),
+    ellipse: (cx, cy, rx, ry, boil, o = {}) => stroke(jitter(ellipsePath(cx, cy, rx, ry, o.seed || 0), boil * 13 + (o.seed || 0), o.amp ?? 0.6), o),
+    box: (x, y, w, h, boil, o = {}) => K.ink(`M ${f1(x)} ${f1(y)} L ${f1(x + w)} ${f1(y)} L ${f1(x + w)} ${f1(y + h)} L ${f1(x)} ${f1(y + h)} Z`, boil, o),
+    line: (x1, y1, x2, y2, boil, o = {}) => K.ink(`M ${f1(x1)} ${f1(y1)} L ${f1(x2)} ${f1(y2)}`, boil, o),
+    // A straight line that grows from its start (dashes allowed, so no draw-on trick).
+    grow: (x1, y1, x2, y2, p, o = {}) => (p <= 0 ? '' : stroke(`M ${f1(x1)} ${f1(y1)} L ${f1(lerp(x1, x2, p))} ${f1(lerp(y1, y2, p))}`, { ...o, p: 1 })),
+    arrow: (x1, y1, x2, y2, p = 1, o = {}) => {
+      if (p <= 0 || (o.op ?? 1) <= 0) return '';
+      const a = Math.atan2(y2 - y1, x2 - x1), ex = lerp(x1, x2, p), ey = lerp(y1, y2, p), h = o.head ?? 11;
+      const wing = turn => `${f1(ex - h * Math.cos(a + turn))} ${f1(ey - h * Math.sin(a + turn))}`;
+      return stroke(`M ${f1(x1)} ${f1(y1)} L ${f1(ex)} ${f1(ey)} M ${wing(-0.45)} L ${f1(ex)} ${f1(ey)} L ${wing(0.45)}`, { w: 2.6, ...o, p: 1 });
+    },
+    // Hand-lettered label (ALL CAPS, five words at most), on a white halo that keeps it legible over lines.
+    text: (x, y, s, o = {}) => {
+      const op = o.op ?? 1; if (op <= 0.002 || s === '') return '';
+      const size = o.size ?? 26, fam = o.mono ? MONO : HAND;
+      const halo = o.halo === false ? '' : ` stroke="#fff" stroke-width="${f1(size * 0.18)}" stroke-linejoin="round" paint-order="stroke"`;
+      const rot = o.rotate ? ` transform="rotate(${o.rotate} ${f1(x)} ${f1(y)})"` : '';
+      return `<text x="${f1(x)}" y="${f1(y)}" font-family="${fam}" font-size="${size}" fill="${o.color ?? INK}" text-anchor="${o.anchor ?? 'middle'}"${o.bold ? ' font-weight="700"' : ''}${op < 1 ? ` opacity="${op.toFixed(3)}"` : ''}${halo}${rot}>${esc(s)}</text>`;
+    },
+    // Letters appear one by one, as if written (write = 0 → 1).
+    scrawl: (x, y, s, write, o = {}) => {
+      if (write <= 0) return '';
+      const n = s.length, size = o.size ?? 34, fam = o.mono ? MONO : HAND;
+      const spans = Array.from(s).map((ch, i) => { const v = clamp01(write * (n + 3) - i - 1).toFixed(2); return `<tspan fill-opacity="${v}" stroke-opacity="${v}">${esc(ch)}</tspan>`; }).join('');
+      const rot = o.rotate ? ` transform="rotate(${o.rotate} ${f1(x)} ${f1(y)})"` : '';
+      return `<text x="${f1(x)}" y="${f1(y)}" font-family="${fam}" font-size="${size}" fill="${o.color ?? INK}" text-anchor="${o.anchor ?? 'middle'}" stroke="#fff" stroke-width="${f1(size * 0.16)}" stroke-linejoin="round" paint-order="stroke" letter-spacing="${f1(size * 0.02)}"${(o.op ?? 1) < 1 ? ` opacity="${o.op.toFixed(3)}"` : ''}${rot}>${spans}</text>`;
+    },
+    // A point along a hop from p0 to p1 that rises h units in the middle.
+    hop: (x0, y0, x1, y1, r, h = 40) => [lerp(x0, x1, r), lerp(y0, y1, r) - h * Math.sin(Math.PI * r)],
+    // A round-headed figure; (x, y) is where the feet touch the ground. o.arms: 'up' to shoot, 'down' otherwise.
+    figure: (x, y, boil, o = {}) => {
+      const s = o.scale ?? 1, op = o.op ?? 1; if (op <= 0) return '';
+      const p = o.p ?? 1, head = y - 62 * s, hr = 13 * s;
+      const arms = o.arms === 'up'
+        ? `M ${x} ${y - 40 * s} L ${x + 16 * s} ${y - 70 * s} M ${x} ${y - 36 * s} L ${x + 22 * s} ${y - 62 * s}`
+        : `M ${x} ${y - 40 * s} L ${x - 14 * s} ${y - 22 * s} M ${x} ${y - 40 * s} L ${x + 14 * s} ${y - 22 * s}`;
+      let g = `<g opacity="${op.toFixed(3)}">`;
+      g += o.coinHead ? '' : K.dot(x, head, hr, boil, { p, fill: o.headFill ?? '#fff', w: 2.6, seed: 3 });
+      g += K.ink(`M ${x} ${f1(head + hr)} L ${x} ${f1(y - 22 * s)} M ${x} ${f1(y - 22 * s)} L ${f1(x - 10 * s)} ${y} M ${x} ${f1(y - 22 * s)} L ${f1(x + 10 * s)} ${y} ${arms}`, boil, { p, w: 2.8, seed: 5 });
+      if (!o.coinHead && p >= 1) g += `<circle cx="${f1(x - 4 * s)}" cy="${f1(head - 1)}" r="${f1(1.8 * s)}" fill="${INK}"/><circle cx="${f1(x + 4 * s)}" cy="${f1(head - 1)}" r="${f1(1.8 * s)}" fill="${INK}"/>`;
+      return g + '</g>';
+    }
+  };
+
+  // ---- Player: one chapter per Revealjs fragment, or per button press on a page ----
+  const SCENES = {};
+  const BOIL = 0.16; // seconds per line-boil frame (about 6 a second)
+  class Player {
+    constructor(el, page) {
+      this.el = el; this.page = page; this.name = el.dataset.animation; this.sc = SCENES[this.name];
+      this.slide = el.closest('section'); this.cur = -1;
+      const [w, h] = this.sc.view || [800, 450];
+      el.classList.add('sketch-card');
+      el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img"></svg>`;
+      this.svg = el.firstChild;
+      if (!page) {
+        for (let i = 1; i < this.sc.chapters.length; i++) { const f = document.createElement('span'); f.className = 'fragment inference-fragment'; el.appendChild(f); }
+        return;
+      }
+      el.classList.add('sketch-page');
+      // A static page shows the whole sketch at once: the last frame of its last chapter, or of the chapters
+      // the scene lists in `page` (side by side, or stacked when the sketch is wide), when a later step hides an earlier one.
+      if (STATIC_PAGE) {
+        const steps = this.sc.page || [this.sc.chapters.length - 1];
+        el.classList.add('sketch-static'); el.dataset.step = steps.join(' ');
+        if (steps.length > 1) {
+          el.classList.add('sketch-multi'); el.style.setProperty('--sketch-min', w > h ? '520px' : '220px');
+          el.innerHTML = steps.map(() => `<svg viewBox="0 0 ${w} ${h}" role="img"></svg>`).join('');
+        }
+        el.querySelectorAll('svg').forEach((svg, k) => {
+          svg.setAttribute('aria-label', `${this.sc.label}: ${this.sc.chapters.slice(0, steps[k] + 1).map(c => c.alt).join(' ')}`);
+          svg.innerHTML = this.sc.render(this.end(steps[k]), 0);
+        });
+        return;
+      }
+      // Otherwise there are no fragments: the reader steps with buttons, as in the AI walkthroughs.
+      el.insertAdjacentHTML('beforeend', '<p class="sketch-caption" aria-live="polite"></p><div class="sketch-controls"><button type="button" data-action="back">Back</button><button type="button" data-action="next">Next step</button><button type="button" data-action="reset">Start again</button><span class="sketch-progress"></span></div>');
+      el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+        const a = b.dataset.action, last = this.sc.chapters.length - 1;
+        if (a === 'reset') { this.cur = -1; this.go(0); } else this.go(Math.max(0, Math.min(last, this.cur + (a === 'back' ? -1 : 1))));
+      }));
+    }
+    controls() {
+      const n = this.sc.chapters.length, q = sel => this.el.querySelector(sel);
+      q('.sketch-caption').textContent = this.sc.chapters[this.cur].alt;
+      q('.sketch-progress').textContent = `${this.cur + 1} / ${n}`;
+      q('[data-action="back"]').disabled = this.cur === 0;
+      q('[data-action="next"]').disabled = this.cur === n - 1;
+    }
+    end(i) { return i + 1 < this.sc.chapters.length ? this.sc.chapters[i + 1].start : this.sc.duration; }
+    draw(t, boil) { this.svg.innerHTML = this.sc.render(t, boil); }
+    go(step) {
+      if (step === this.cur) return;
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const play = !reduced && ((this.cur === -1 && step === 0) || step === this.cur + 1);
+      this.cur = step; this.el.dataset.step = step;
+      this.svg.setAttribute('aria-label', `${this.sc.label}: ${this.sc.chapters[step].alt}`);
+      if (this.page) this.controls();
+      cancelAnimationFrame(this.raf);
+      const to = this.end(step);
+      if (!play) { this.draw(to, 0); return; }
+      const from = this.sc.chapters[step].start; let t0 = null;
+      const tick = now => {
+        t0 ??= now;
+        const t = Math.min(to, from + (now - t0) / 1000);
+        this.draw(t, Math.floor(t / BOIL) % 3);
+        if (t < to) this.raf = requestAnimationFrame(tick);
+      };
+      this.raf = requestAnimationFrame(tick);
+    }
+    leave() { cancelAnimationFrame(this.raf); this.cur = -1; }
+  }
+  function setup() {
+    const els = [...document.querySelectorAll('[data-animation]')].filter(el => SCENES[el.dataset.animation]);
+    if (!window.Reveal) {
+      // Page: play the first step when a sketch scrolls into view (or when its tab opens).
+      const players = els.map(el => new Player(el, true));
+      if (STATIC_PAGE) return;
+      if (!('IntersectionObserver' in window)) { players.forEach(p => p.go(0)); return; }
+      const io = new IntersectionObserver(entries => entries.forEach(e => {
+        if (!e.isIntersecting) return;
+        const p = players.find(q => q.el === e.target); io.unobserve(e.target); if (p && p.cur === -1) p.go(0);
+      }), { threshold: 0.35 });
+      players.forEach(p => io.observe(p.el));
+      return;
+    }
+    const players = els.map(el => new Player(el, false));
+    const update = () => {
+      const slide = Reveal.getCurrentSlide();
+      players.forEach(p => { if (p.slide === slide) p.go(p.el.querySelectorAll('.inference-fragment.visible').length); else p.leave(); });
+    };
+    Reveal.sync(); ['slidechanged', 'fragmentshown', 'fragmenthidden'].forEach(e => Reveal.on(e, update)); update();
+  }
+  window.SketchKit = { K, SCENES, register: (name, scene) => { SCENES[name] = scene; } };
+  const start = () => { if (!window.Reveal) { setup(); return; } if (Reveal.isReady()) setup(); else Reveal.on('ready', setup); };
+  // Wait for the scene files and the hand-lettering font, so the first frame is drawn in the right face.
+  const go = () => (document.fonts && document.fonts.load ? document.fonts.load("26px 'Patrick Hand'").catch(() => {}).then(start) : start());
+  if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
+})();
+</script>
+<script>
+// Generated by project-animation-data.R (set.seed(26)). Do not edit by hand.
+window.PROJECT_WORLDS = {"values":[4,7,5,8,6,9],"real":[0,0,0,1,1,1],"orders":[[4,3,5,1,6,2],[4,2,6,5,3,1],[5,3,2,4,6,1]],"observed3":7,"stats3":[-9,-5,-3,-3,-9,-3,7,3,-7,5,5,1,-9,3,1,5,-7,-9,9,-5,3,3,3,-5,-1,1,-5,1,3,-5,5,9,-3,-1,1,-1,1,-5,-1,7,5,9,3,7,-5,3,-3,-1,9,3,-1,3,3,-1,-1,-7,3,-9,-5,-3,-1,1,-1,5,-1,-3,1,5,-1,-1,-1,-9,-1,-7,-5,-5,-3,3,1,1,-3,-1,-3,-5,-3,-1,-3,-1,-3,-9,3,3,7,5,-1,7,1,9,-7,-5,3,1,5,-9,5,1,-1,-9,9,7,-3,1,1,3,-7,3,1,1,-7,7,5,5,-9,-1,-1,1,-3,-1,7,9,-9,-3,-9,-1,-3,-3,3,1,-5,1,7,-3,3,5,5,1,5,3,-9,1,1,3,3,1,7,-3,-3,3,3,1,3,5,-5,-7,-1,-3,-3,-9,5,5,-5,-3,5,9,-5,-5,-1,5,-1,-5,-9,1,-9,1,-5,1,-1,3,-9,-3,5,-5,3,-3,1,-3,-5,3,1,9,-3,-5,1,1,-7,9,-1,1,3,1,-7,5,-1,7,-3,5,3,1,5,1,-9,-1,1,3,-9,1,-3,5,-9,-7,9,5,-3,1,1,-1,1,-3,3,3,-1,5,7,3,9,-1,1,7,1,3,1,-1,-3,-3,-7,5,1,-1,3,-1,1,-5,-3,-1,1,-3,9,-1,1,-1,1,-3,3,-3,3,-7,-3,-1,3,3,3,5,-5,-5,-3,3,-3,3,-1,3,1,-3,-5,1,5,1,-7,-9,-7,9,-5,7,-5,-9,1,-3,-9,7,-9,-3,5,7,3,3,-1,-3,-3,-3,-9,-7,5,3,1,-9,5,1,7,1,-3,1,-1,-5,1,-3,-1,5,3,-7,5,-7,1,-1,5,-1,-9,1,-3,3,-1,-3,-3,-5,-9,-3,-5,1,-1,-7,3,-1,-3,-3,-5,-5,7,-5,1,1,9,3,5,9,-1,-1,-5,1,3,-3,-3,-1,1,-1,-9,-9,-3,1,3,-1,5,-5,-5,-5,-3,-1,9,-7,-3,7,3,5,-5,-3,5,-7,1,1,-3,-3,-5,-5,5,-3,-1,1,3,-3,-1,5,9,3,-9,-9,-5,3,5,-3,-1,1,-5,3,1,3,-1,5,3,3,1,5,1,-5,3,7,1,1,1,5,-5,3,-1,1,1,3,5,-9,9,3,-3,-1,-5,1,1,-3,-9,1,9,-5,-3,7,1,9,-3,-1,3,-9,1,-3,-3,-1,-1,3,-1,1,-7,3,-1,-1,1,1,-7,-9,5,-3,5,-9,5,-3,7,9,3,-3,-7,-1,1,1,1,1,-1,3,5,-1,5,-5,3,1,-5,9,7,-1,5,1,3,-1,-5,5,9,1,-7,-3,-7,1,1,-3,-5,-3,1,-3,3,-3,3,-3,-5,7,-1,3,-1,3,-1,-9,-1,-3,5,-9,1,1,3,5,3,-7,-3,5,3,3,-3,-3,5,-9,-3,5,1,-1,-3,1,-7,1,-9,-3,-1,-5,-1,5,5,-3,-3,1,3,7,5,-1,5,-3,3,-1,-1,3,1,-3,5,1,-7,1,5,7,9,-7,9,-1,3,-3,5,3,1,3,-3,-9,5,1,-7,3,1,-5,-1,-1,5,-5,-5,-1,7,-9,1,-3,-1,5,1,7,9,9,3,3,5,5,1,3,-1,-7,-3,-9,3,-1,-3,-5,1,-1,1,1,-5,-9,1,-1,-3,3,-1,-3,5,-1,-3,-3,-3,-5,-1,1,3,-9,-5,-9,7,-1,3,3,-3,-1,-5,5,3,-7,1,3,-7,-7,5,5,-5,1,-3,-9,-3,7,9,5,1,-3,9,-5,3,9,1,-9,-7,-1,5,-3,3,1,1,9,-5,9,3,-5,-1,-3,3,1,9,3,3,-7,-5,1,-1,-5,-3,1,-5,3,1,7,-3,-7,-1,1,-5,5,7,-3,3,3,-9,3,1,-9,7,-3,3,3,7,-7,1,1,-3,5,1,1,9,1,-1,5,-3,-1,9,9,-3,-3,-7,-9,-9,7,3,-9,7,-5,9,3,1,3,-5,1,-5,-3,7,7,-1,-7,-3,1,-3,9,9,1,3,-1,1,-7,1,-7,5,7,9,-3,1,3,-3,9,3,-5,9,-1,-3,-3,3,-3,-5,-9,3,-1,-3,-3,-1,5,1,-3,3,-5,-7,-1,7,7,1,-7,-7,-3,-3,7,-9,-1,1,9,7,-3,3,-1,-1,-1,-1,9,1,3,5,5,-1,5,1,-3,5,-3,-3,-5,3,-1,-3,-3,3,-5,3,5,-3,-3,1,3,-5,-7,7,-1,1,3,3,5,-7,1,1,-3,-7,3,3,-3,5,-5,1,-9,-1,-7,3,-1,3,3,-5,-1,1,-1,1,-5,1,-1,1,7,-5,9,-9,-1,3,5,1,1,-3,-9,-7,1,7,-7,-1,-3,-1,-5,5,-1,1,5,-1,3,-1,-1,-1,9,3,3,7,3,5,-3,-3,7,-3,3,-5,-1,-7,-5,5,-1,-1,-9,-1,-7,-3,-7,-3,1,7,1,7,-1,3,7,-1,5,-5,-1,-3,-7,9,-5,-3,-5,1,3,1,3,3,-1,1,3,5,1,-3,5,5,9,-3,1,-3,-1],"at_least":100};
+</script>
+<script>
+/* Final-project sketch, in the sketch-kit.js style: the lecture 26 pipeline with one step added,
+ * showing how shuffling the real table's colored labels makes the possible worlds.
+ * The three worlds and all 1,000 statistics come from project-animation-data.R (set.seed(26)).
+ */
+(() => {
+  'use strict';
+  const P = window.PROJECT_WORLDS, SK = window.SketchKit;
+  if (!P || !SK) return;
+  const { K, register } = SK;
+  const { INK, SMOKE, A, ramp, lerp, f1 } = K;
+  const COL = [A.orange, A.blue], BAR = '#dbe3ec';
+  // Statistics arrive as three times their value (always whole numbers): 7 means +2.3.
+  const fmt = v3 => { const v = v3 / 3, s = Math.abs(v).toFixed(1).replace(/\.0$/, ''); return v > 1e-9 ? '+' + s : v < -1e-9 ? '−' + s : '0'; };
+
+  // A table of six rows: a colored label column (A or B) and a value column.
+  const ROWS = 6, RH = 24, GW = 40, VW = 52, TW = GW + VW, TH = ROWS * RH;
+  function frame(x, y, boil, o = {}) {
+    let d = `M ${x} ${y} L ${x + TW} ${y} L ${x + TW} ${y + TH} L ${x} ${y + TH} Z M ${x + GW} ${y} L ${x + GW} ${y + TH}`;
+    for (let i = 1; i < ROWS; i++) d += ` M ${x} ${y + i * RH} L ${x + TW} ${y + i * RH}`;
+    return K.ink(d, boil, { w: 2, amp: 0.5, ...o });
+  }
+  const label = (x, y, g, boil, seed, op = 1) => (op <= 0.002 ? '' :
+    K.box(x + 4, y + 3, GW - 8, RH - 6, boil, { fill: COL[g], color: COL[g], w: 1.4, op, seed, amp: 0.3 })
+    + K.text(x + GW / 2, y + RH - 6, g ? 'B' : 'A', { size: 17, color: '#fff', halo: false, bold: true, op }));
+  const value = (x, y, v, op) => K.text(x + GW + VW / 2, y + RH - 5, String(v), { size: 20, halo: false, op });
+
+  const RX = 40, RY = 48;                 // the real table
+  const WX = [20, 128, 236], WY = 270;    // three possible worlds
+  const X = v3 => 660 + v3 * 12, QY = 474, OX = X(P.observed3);
+  const BINS = new Map(); P.stats3.forEach(v => BINS.set(v, (BINS.get(v) || 0) + 1));
+  const MAX = Math.max(...BINS.values());
+  const SHUF = [5.4, 7.0, 8.6];           // when each world's labels start to move
+
+  register('projectworlds', {
+    label: 'The project pipeline: shuffle the real table into possible worlds, measure every world the same way, and compare',
+    view: [800, 560], duration: 24,
+    chapters: [
+      { start: 0, alt: 'The real world: six rows, three in group A (orange) and three in group B (blue). measure() turns the table into one number, the B mean minus the A mean: +2.3.' },
+      { start: 4.5, alt: 'Build possible worlds by shuffling the colored labels. Each world keeps the same six numbers but deals A and B out again at random, so the groups no longer mean anything. Three worlds are shown; we make 1,000.' },
+      { start: 11, alt: 'Every world goes through the same measure(), so each one gives a number. The 1,000 numbers show what chance alone can do.' },
+      { start: 19, alt: `Compare the real number with the possible ones: ${P.at_least} of 1,000 shuffled worlds reach +2.3, so chance alone could produce this gap. Your question decides how to build the worlds.` }],
+    render(t, boil) {
+      let s = '';
+      // 1. The real world, measured once.
+      s += K.text(RX + TW / 2, 34, 'REAL WORLD', { size: 21, op: ramp(t, 0.3, 0.9) });
+      s += frame(RX, RY, boil, { p: ramp(t, 0, 1.0), seed: 1 });
+      P.values.forEach((v, i) => {
+        s += label(RX, RY + i * RH, P.real[i], boil, 10 + i, ramp(t, 0.5 + i * 0.12, 0.9 + i * 0.12));
+        s += value(RX, RY + i * RH, v, ramp(t, 0.8 + i * 0.12, 1.2 + i * 0.12));
+      });
+      s += K.arrow(RX + TW + 6, RY + TH / 2, 350, RY + TH / 2, ramp(t, 1.4, 2.0));
+      s += K.box(350, 96, 160, 48, boil, { p: ramp(t, 1.8, 2.6), w: 2.8, seed: 3 }) + K.text(430, 127, 'measure()', { mono: true, size: 20, op: ramp(t, 2.3, 2.7) });
+      s += K.arrow(510, 120, OX - 14, 120, ramp(t, 2.6, 3.2));
+      const drop = ramp(t, 19.2, 20.2);
+      s += K.dot(OX, lerp(120, QY, drop), 9, boil, { fill: A.red, op: ramp(t, 3.2, 3.6), seed: 2 });
+      s += K.text(OX + 12, 92, `OBSERVED ${fmt(P.observed3)}`, { size: 22, color: A.red, anchor: 'end', op: ramp(t, 3.5, 4.0) });
+
+      // 2. The new step: shuffle the colored labels into possible worlds.
+      s += K.scrawl(174, 240, 'SHUFFLE THE LABELS', ramp(t, 4.6, 5.6), { size: 28 });
+      P.orders.forEach((order, k) => {
+        const x0 = WX[k], st = SHUF[k], op = ramp(t, st - 0.6, st);
+        s += frame(x0, WY, boil, { p: ramp(t, st - 0.6, st), seed: 20 + k });
+        P.values.forEach((v, j) => { s += value(x0, WY + j * RH, v, op); });
+        // Row j of the world takes the label of real row order[j]; the label hops there from the real table.
+        order.forEach((src, j) => {
+          const i = src - 1, r = ramp(t, st + 0.1 * j, st + 0.1 * j + 0.8); if (r <= 0) return;
+          const [x, y] = K.hop(RX, RY + i * RH, x0, WY + j * RH, r, 50);
+          s += label(x, y, P.real[i], boil, 30 + k * 6 + j);
+        });
+        s += K.text(x0 + TW / 2, WY + TH + 24, `WORLD ${k + 1}`, { size: 19, op: ramp(t, st + 1.2, st + 1.6) });
+      });
+      s += K.text(174, 494, '… AND 997 MORE', { size: 20, color: SMOKE, op: ramp(t, 10.1, 10.6) });
+
+      // 3. Measure every world with the same function.
+      s += K.arrow(WX[2] + TW + 4, WY + TH / 2, 350, WY + TH / 2, ramp(t, 11.2, 11.6));
+      s += K.box(350, 318, 160, 48, boil, { p: ramp(t, 11.2, 12.0), w: 2.8, seed: 6 }) + K.text(430, 349, 'measure()', { mono: true, size: 20, op: ramp(t, 11.7, 12.1) });
+      s += K.grow(430, 144, 430, 318, ramp(t, 12.0, 12.6), { dash: '6 6', color: SMOKE, w: 2.6 }) + K.text(440, 238, 'SAME FUNCTION', { size: 21, anchor: 'start', op: ramp(t, 12.4, 12.9) });
+      P.orders.forEach((_, k) => { s += K.text(WX[k] + TW / 2, WY + TH + 48, fmt(P.stats3[k]), { size: 20, color: INK, op: ramp(t, 12.6 + k * 0.2, 13.0 + k * 0.2) }); });
+      s += K.line(X(-9) - 14, QY, X(9) + 14, QY, boil, { p: ramp(t, 12.6, 13.2), w: 2.4 });
+      [-9, -6, -3, 0, 3, 6, 9].forEach(v => { s += K.line(X(v), QY, X(v), QY + 6, boil, { w: 2, op: ramp(t, 12.9, 13.3), seed: 9 }) + K.text(X(v), QY + 24, fmt(v), { size: 15, color: SMOKE, op: ramp(t, 12.9, 13.3) }); });
+      const dotsOp = 1 - ramp(t, 17.4, 18.0), stack = new Map();
+      for (let i = 0; i < 60 && dotsOp > 0; i++) {
+        const t0 = 13.3 + i * 0.06; if (t < t0) break;
+        const r = ramp(t, t0, t0 + 0.6), v = P.stats3[i], j = stack.get(v) || 0; stack.set(v, j + 1);
+        const [x, y] = K.hop(510, 342, X(v), QY - 6 - j * 8, r, 40);
+        s += K.dot(x, y, 3.6, boil, { fill: BAR, seed: i % 7, w: 1.3, op: dotsOp });
+      }
+      const g = ramp(t, 17.6, 18.4), bw = 20;
+      if (g > 0) BINS.forEach((n, v) => {
+        const h = (n / MAX) * 130 * g, red = v >= P.observed3 && t >= 20.2;
+        if (h > 0.4) s += K.box(X(v) - bw / 2, QY - h, bw, h, boil, { fill: red ? A.red : BAR, w: 1, seed: v + 40, amp: 0.3 });
+      });
+      s += K.text(640, 326, '1,000 WORLDS', { size: 19, op: ramp(t, 18.2, 18.7) });
+
+      // 4. Compare.
+      s += K.grow(OX, 138, OX, QY, drop, { color: A.red, dash: '6 6', w: 2.4 });
+      s += K.scrawl(OX - 12, 290, `${P.at_least} OF 1,000 REACH IT`, ramp(t, 20.4, 21.6), { size: 26, color: A.red, anchor: 'end' });
+      s += K.scrawl(400, 546, 'YOUR QUESTION BUILDS THE WORLDS', ramp(t, 21.8, 23.2), { size: 24 });
+      return s;
+    }
+  });
+})();
+</script>
+</body>
+</html>
