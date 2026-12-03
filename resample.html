@@ -267,8 +267,11 @@ window.RESAMPLE_WORLDS = {"values":[4,7,5,8,6,9],"real":[0,0,0,1,1,1],"draws":[[
   const label = (x, y, g, boil, seed, op = 1) => (op <= 0.002 ? '' :
     K.box(x + 4, y + 3, GW - 8, RH - 6, boil, { fill: COL[g], color: COL[g], w: 1.4, op, seed, amp: 0.3 })
     + K.text(x + GW / 2, y + RH - 6, g ? 'B' : 'A', { size: 17, color: '#fff', halo: false, bold: true, op }));
-  // Each real row gets its own colour in the value cell, so a row drawn twice shows up twice.
+  // Each real row gets its own colour across both cells, so a row drawn twice shows up twice.
   const TINT = ['#fde047', '#f9a8d4', '#bef264', '#67e8f9', '#c4b5fd', '#e7c9a0'];
+  const rowLabel = (x, y, i, boil, seed, op = 1) => (op <= 0.002 ? '' :
+    K.box(x + 4, y + 3, GW - 8, RH - 6, boil, { fill: TINT[i], color: TINT[i], w: 1.4, op, seed, amp: 0.3 })
+    + K.text(x + GW / 2, y + RH - 6, P.real[i] ? 'B' : 'A', { size: 17, color: INK, halo: false, bold: true, op }));
   const cell = (x, y, i, boil, seed, op = 1) => (op <= 0.002 ? '' :
     K.box(x + GW + 4, y + 3, VW - 8, RH - 6, boil, { fill: TINT[i], color: TINT[i], w: 1.4, op, seed, amp: 0.3 })
     + K.text(x + GW + VW / 2, y + RH - 5, String(P.values[i]), { size: 20, halo: false, op }));
@@ -285,7 +288,7 @@ window.RESAMPLE_WORLDS = {"values":[4,7,5,8,6,9],"real":[0,0,0,1,1,1],"draws":[[
     label: 'Resampling: redraw the real rows with replacement into possible worlds, measure every world the same way, and read off how sure we are',
     view: [800, 560], duration: 24,
     chapters: [
-      { start: 0, alt: 'The real world: six rows, three in group A (orange) and three in group B (blue). measure() turns the table into one number, the B mean minus the A mean: +2.3.' },
+      { start: 0, alt: 'The real world: six rows, three in group A and three in group B, each row in its own colour. measure() turns the table into one number, the B mean minus the A mean: +2.3.' },
       { start: 4.5, alt: 'Build possible worlds by resampling: draw three A rows from the A rows and three B rows from the B rows, with replacement. Each real row has its own colour, so you can see a row picked more than once; the groups keep their meaning. Three worlds are shown; we make 1,000.' },
       { start: 11, alt: 'Every world goes through the same measure(), so each one gives a number. The 1,000 numbers show how much the gap could wobble if we collected data like ours again.' },
       { start: 19, alt: `The middle 95% of the 1,000 worlds runs from ${fmt(LO)} to ${fmt(HI)}: a 95% interval for the gap. It sits around +2.3 and stays above 0; only ${P.at_or_below_zero} of 1,000 worlds reach 0 or below.` }],
@@ -295,7 +298,7 @@ window.RESAMPLE_WORLDS = {"values":[4,7,5,8,6,9],"real":[0,0,0,1,1,1],"draws":[[
       s += K.text(RX + TW / 2, 34, 'REAL WORLD', { size: 21, op: ramp(t, 0.3, 0.9) });
       s += frame(RX, RY, boil, { p: ramp(t, 0, 1.0), seed: 1 });
       P.values.forEach((v, i) => {
-        s += label(RX, RY + i * RH, P.real[i], boil, 10 + i, ramp(t, 0.5 + i * 0.12, 0.9 + i * 0.12));
+        s += rowLabel(RX, RY + i * RH, i, boil, 10 + i, ramp(t, 0.5 + i * 0.12, 0.9 + i * 0.12));
         s += cell(RX, RY + i * RH, i, boil, 60 + i, ramp(t, 0.8 + i * 0.12, 1.2 + i * 0.12));
       });
       s += K.arrow(RX + TW + 6, RY + TH / 2, 350, RY + TH / 2, ramp(t, 1.4, 2.0));
@@ -315,7 +318,7 @@ window.RESAMPLE_WORLDS = {"values":[4,7,5,8,6,9],"real":[0,0,0,1,1,1],"draws":[[
         draw.forEach((src, j) => {
           const i = src - 1, r = ramp(t, st + 0.1 * j, st + 0.1 * j + 0.8); if (r <= 0) return;
           const [x, y] = K.hop(RX, RY + i * RH, x0, WY + j * RH, r, 50);
-          s += label(x, y, P.real[i], boil, 30 + k * 6 + j) + cell(x, y, i, boil, 70 + k * 6 + j);
+          s += rowLabel(x, y, i, boil, 30 + k * 6 + j) + cell(x, y, i, boil, 70 + k * 6 + j);
         });
         s += K.text(x0 + TW / 2, WY + TH + 24, `WORLD ${k + 1}`, { size: 19, op: ramp(t, st + 1.2, st + 1.6) });
       });
