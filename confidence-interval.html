@@ -35,7 +35,7 @@
   const MU = 50, SIGMA = 10, n = 20;
   const TCRIT = 2.093;                 // t(0.975, df = 19) -> 95% CI
   const MAXN = 1000;
-  const XMIN = 35, XMAX = 65;
+  const XMIN = 15, XMAX = 85;
   const PAD = { l: 30, r: 20, t: 20, b: 36 };
   const ROWS = 60;                     // intervals visible in the stack
 
@@ -52,7 +52,7 @@
     const m = xs.reduce((a, b) => a + b, 0) / n;
     const s = Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1));
     const h = TCRIT * s / Math.sqrt(n);
-    return { xs, m, lo: m - h, hi: m + h };
+    return { xs, m, s, h, lo: m - h, hi: m + h };
   }
   function commit(sm) {
     const hit = sm.lo <= MU && MU <= sm.hi;
@@ -95,15 +95,34 @@
     for (const p of pts) { if (p.y == null) continue; ctx.globalAlpha = .55; ctx.beginPath(); ctx.arc(sx(p.x), p.y, 3.5, 0, 7); ctx.fill(); }
     ctx.globalAlpha = 1;
 
-    // current interval growing / sliding
-    if (cur && (cur.phase === 'grow' || cur.phase === 'slide')) {
-      const g = cur.phase === 'grow' ? cur.t : 1;
-      const y = cur.phase === 'grow' ? stripY() + 22 : cur.y;
-      seg(cur.m - (cur.m - cur.lo) * g, cur.m + (cur.hi - cur.m) * g, cur.m, y, ink, 2.5);
-      if (cur.phase === 'grow' && N === 0) {
-        ctx.fillStyle = ink; ctx.font = '12px system-ui,sans-serif'; ctx.textAlign = 'left';
-        ctx.fillText('sample mean ± 95% CI', sx(cur.hi) + 8, y + 4);
+    // current sample: mean -> ±s bracket -> shrinks to ±t·s/√n (the CI)
+    if (cur && cur.phase !== 'drop') {
+      const tt = Math.min(cur.t, 1), first = N === 0, by = cur.phase === 'slide' ? cur.y : stripY() + 22;
+      ctx.font = '12px system-ui,sans-serif'; ctx.textAlign = 'left';
+      // sample mean tick through the dots
+      ctx.strokeStyle = ink; ctx.lineWidth = 2;
+      if (cur.phase !== 'slide') { ctx.beginPath(); ctx.moveTo(sx(cur.m), stripY() - 14); ctx.lineTo(sx(cur.m), stripY() + 14); ctx.stroke(); }
+      if (first && cur.phase === 'mean') { ctx.fillStyle = ink; ctx.fillText(`sample mean x̄ = ${cur.m.toFixed(1)}`, sx(cur.m) + 6, stripY() - 18); }
+      let half = 0, label = '';
+      if (cur.phase === 'sd') { half = cur.s * tt; label = `± s = ±${cur.s.toFixed(1)}  (spread of the ${n} values)`; }
+      else if (cur.phase === 'shrink') {
+        half = cur.s + (cur.h - cur.s) * tt;
+        label = tt < 1 ? `÷ √${n} (precision of the mean) × t = ${TCRIT}` : `95% CI = x̄ ± ${cur.h.toFixed(1)}  →  [${cur.lo.toFixed(1)}, ${cur.hi.toFixed(1)}]`;
       }
+      else if (cur.phase === 'slide') half = cur.h;
+      if (half > 0) {
+        seg(cur.m - half, cur.m + half, cur.m, by, ink, 2.5);
+        if (cur.phase !== 'slide') {  // end caps
+          ctx.beginPath(); for (const x of [cur.m - half, cur.m + half]) { ctx.moveTo(sx(x), by - 6); ctx.lineTo(sx(x), by + 6); } ctx.stroke();
+        }
+        if (first && label) { ctx.fillStyle = ink; ctx.fillText(label, Math.min(sx(cur.m + half) + 10, W - 330), by + 4); }
+      }
+    } else if (!cur && lastPts.length && intervals.length && stage >= 2) {
+      // fast mode: show the latest sample's own interval under its dots
+      const iv = intervals[0];
+      ctx.strokeStyle = ink; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(sx(iv.m), stripY() - 14); ctx.lineTo(sx(iv.m), stripY() + 14); ctx.stroke();
+      seg(iv.lo, iv.hi, iv.m, stripY() + 22, ink, 2.5);
     }
 
     // stack of past intervals
@@ -117,7 +136,7 @@
     const ay = H - PAD.b;
     ctx.strokeStyle = line; ctx.beginPath(); ctx.moveTo(PAD.l, ay + .5); ctx.lineTo(W - PAD.r, ay + .5); ctx.stroke();
     ctx.fillStyle = muted; ctx.textAlign = 'center'; ctx.font = '12px system-ui,sans-serif';
-    for (let k = XMIN; k <= XMAX; k += 5) ctx.fillText(k, sx(k), ay + 16);
+    for (let k = 20; k <= 80; k += 10) ctx.fillText(k, sx(k), ay + 16);
 
     // true mean line drops in
     if (stage === 3) {
@@ -145,10 +164,16 @@
         if (p.y == null) p.y = PAD.t;
         if (p.y < stripY()) { p.v += 0.6; p.y = Math.min(stripY(), p.y + p.v); done = false; }
       }
-      if (done) { cur.phase = 'grow'; cur.t = 0; }
-    } else if (cur.phase === 'grow') {
-      cur.t = Math.min(1, cur.t + (N === 0 ? 0.03 : 0.08));
-      if (cur.t >= 1) { cur.phase = 'slide'; cur.y = stripY() + 22; }
+      if (done) { cur.phase = 'mean'; cur.t = 0; }
+    } else if (cur.phase === 'mean' || cur.phase === 'sd' || cur.phase === 'shrink') {
+      // first sample: slow with pauses so each step can be read
+      const first = N === 0, rate = first ? 0.012 : 0.07, hold = first ? 0.6 : 0.15;
+      cur.t = Math.min(1 + hold, cur.t + rate);
+      if (cur.t >= 1 + hold) {
+        cur.phase = { mean: 'sd', sd: 'shrink', shrink: 'slide' }[cur.phase]; cur.t = 0;
+        if (cur.phase === 'slide') cur.y = stripY() + 22;
+      }
+      cur.t = Math.min(cur.t, 1 + hold);
     } else if (cur.phase === 'slide') {
       cur.y += N === 0 ? 3 : 8;
       if (cur.y >= stackTop() + rowH() / 2) { lastPts = cur.pts; commit(cur); cur = null; }
